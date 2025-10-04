@@ -1,0 +1,316 @@
+-- Emerson Hub v1.8 (LocalScript) - Cliente ligero y estable
+-- Versión solicitada: Aimbot REMOVIDO, Highest Value corregido (simulado, client-side), UI intacta.
+-- Pega exactamente esto en tu executor o en StarterPlayerScripts (LocalScript). NO toca otras opciones.
+-- Este script está optimizado para ejecutores: código más compacto, menos uso de bucles pesados, manejo seguro de respawns.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+
+-- Estado persistente
+local savedPos = nil
+local multiJumpEnabled = false
+local jumps = 0
+local maxJumps = 3
+local speedBoostEnabled = false
+local noclipEnabled = false
+local highestEnabled = false
+
+-- refs que se re-vinculan en respawn
+local char, humanoid, rootPart
+local function bindCharacter(c)
+    char = c
+    humanoid = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid")
+    rootPart = c:FindFirstChild("HumanoidRootPart") or c:WaitForChild("HumanoidRootPart")
+    -- reaplicar estados
+    if speedBoostEnabled then pcall(function() humanoid.WalkSpeed = 48 end) else pcall(function() humanoid.WalkSpeed = 16 end) end
+    if noclipEnabled then
+        for _,n in ipairs({"HumanoidRootPart","Torso","UpperTorso","LowerTorso","Head"}) do
+            local p = c:FindFirstChild(n); if p and p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end
+player.CharacterAdded:Connect(bindCharacter)
+if player.Character then bindCharacter(player.Character) end
+
+-- Mensajes simples
+local function ShowMessage(txt, t)
+    t = t or 2
+    local gui = player:FindFirstChild("PlayerGui")
+    if not gui then return end
+    local s = gui:FindFirstChild("Emerson_MsgGui")
+    if not s then
+        s = Instance.new("ScreenGui"); s.Name = "Emerson_MsgGui"; s.ResetOnSpawn = false; s.Parent = gui
+    end
+    local f = Instance.new("Frame", s)
+    f.Size = UDim2.new(0,240,0,36); f.Position = UDim2.new(0.5,-120,0.82,0)
+    f.BackgroundColor3 = Color3.fromRGB(0,0,0); f.BackgroundTransparency = 0.35
+    local rc = Instance.new("UICorner", f); rc.CornerRadius = UDim.new(0,6)
+    local l = Instance.new("TextLabel", f)
+    l.Size = UDim2.new(1,-12,1,0); l.Position = UDim2.new(0,6,0,0)
+    l.BackgroundTransparency = 1; l.Font = Enum.Font.SourceSans; l.TextScaled = true; l.TextColor3 = Color3.new(1,1,1)
+    l.Text = txt
+    TweenService:Create(f, TweenInfo.new(0.18), {BackgroundTransparency = 0.6}):Play()
+    task.delay(t, function() if f and f.Parent then f:Destroy() end end)
+end
+
+-- UI: compacto, arrastrable, minimizable al ícono diente, scroll y rows plomo con borde arcoiris
+local function makeUI()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "EmersonHub_v1_8"
+    gui.ResetOnSpawn = false
+    gui.Parent = player:WaitForChild("PlayerGui")
+
+    local frame = Instance.new("Frame", gui); frame.Name = "Main"; frame.Size = UDim2.new(0,260,0,300); frame.Position = UDim2.new(0.35,0,0.22,0)
+    frame.BackgroundColor3 = Color3.fromRGB(255,255,255); frame.BorderSizePixel = 0
+    local fc = Instance.new("UICorner", frame); fc.CornerRadius = UDim.new(0,8)
+
+    local title = Instance.new("Frame", frame); title.Size = UDim2.new(1,0,0,36); title.BackgroundTransparency = 1
+    local label = Instance.new("TextLabel", title); label.Size = UDim2.new(0.86,0,1,0); label.Position = UDim2.new(0,6,0,0)
+    label.BackgroundTransparency = 1; label.Font = Enum.Font.Gotham; label.TextScaled = true; label.Text = "🦷 Emerson Hub — v1.8"; label.TextColor3 = Color3.fromRGB(0,0,0)
+    local tooth = Instance.new("TextButton", title); tooth.Size = UDim2.new(0.14,-8,0.9,0); tooth.Position = UDim2.new(0.86,4,0.05,0)
+    tooth.Text = "🦷"; tooth.Font = Enum.Font.SourceSans; tooth.TextScaled = true; tooth.BackgroundTransparency = 1
+
+    local mini = Instance.new("TextButton", gui); mini.Name = "Mini"; mini.Size = UDim2.new(0,44,0,44); mini.Position = frame.Position
+    mini.Text = "🦷"; mini.Font = Enum.Font.SourceSans; mini.TextScaled = true; mini.BackgroundTransparency = 0.2; mini.Visible = false
+    local miniRC = Instance.new("UICorner", mini); miniRC.CornerRadius = UDim.new(0,8)
+
+    local scroll = Instance.new("ScrollingFrame", frame); scroll.Size = UDim2.new(1,-16,1,-56); scroll.Position = UDim2.new(0,8,0,40)
+    scroll.BackgroundTransparency = 1; scroll.ScrollBarThickness = 6
+    local layout = Instance.new("UIListLayout", scroll); layout.Padding = UDim.new(0,8)
+    local pad = Instance.new("UIPadding", scroll); pad.PaddingLeft = UDim.new(0,6); pad.PaddingRight = UDim.new(0,6); pad.PaddingTop = UDim.new(0,6)
+
+    -- rainbow driver (shared)
+    local R = {h = 0, col = Color3.fromRGB(255,0,0)}
+    task.spawn(function()
+        while true do
+            R.h = (R.h + 3) % 360
+            R.col = Color3.fromHSV(R.h/360, 1, 1)
+            task.wait(0.04)
+        end
+    end)
+
+    -- option creator
+    local function CreateOption(name, cb)
+        local rect = Instance.new("Frame", scroll)
+        rect.Size = UDim2.new(1,0,0,36); rect.BackgroundColor3 = Color3.fromRGB(119,136,153)
+        local rcc = Instance.new("UICorner", rect); rcc.CornerRadius = UDim.new(0,6)
+        local stroke = Instance.new("UIStroke", rect); stroke.Thickness = 2
+        local btn = Instance.new("TextButton", rect); btn.Size = UDim2.new(1,-8,1,-8); btn.Position = UDim2.new(0,4,0,4)
+        btn.BackgroundTransparency = 1; btn.Font = Enum.Font.SourceSans; btn.TextScaled = true; btn.Text = name; btn.TextColor3 = R.col
+        task.spawn(function()
+            while rect.Parent do
+                stroke.Color = R.col
+                if btn.Parent then btn.TextColor3 = R.col end
+                task.wait(0.04)
+            end
+        end)
+        if cb then btn.MouseButton1Click:Connect(function() pcall(cb) end) end
+        return rect, btn
+    end
+
+    -- draggable
+    local dragging, ds, startPos
+    title.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; ds = input.Position; startPos = frame.Position
+            input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - ds
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    -- minimize/restore
+    local minimized = false
+    local function minimize() minimized = true; frame.Visible = false; mini.Position = frame.Position; mini.Visible = true end
+    local function restore() minimized = false; frame.Visible = true; mini.Visible = false end
+    tooth.MouseButton1Click:Connect(function() if minimized then restore() else minimize() end end)
+    mini.MouseButton1Click:Connect(restore)
+
+    return {
+        Gui = gui, Frame = frame, Scroll = scroll,
+        CreateOption = CreateOption, ShowMessage = ShowMessage
+    }
+end
+
+local UI = makeUI()
+
+-- === Opciones originales (NO modificar lógica) ===
+UI.CreateOption("Guardar TP 1", function()
+    if rootPart and rootPart.CFrame then savedPos = rootPart.CFrame; UI.ShowMessage("📍 TP 1 guardado") else UI.ShowMessage("⚠️ No se pudo guardar posición") end
+end)
+
+UI.CreateOption("Ir a TP 1", function()
+    if savedPos and rootPart then pcall(function() rootPart.CFrame = savedPos end); UI.ShowMessage("✅ Teletransportado a TP 1") else UI.ShowMessage("⚠️ No hay TP guardado") end
+end)
+
+UI.CreateOption("Multi Jump", function() multiJumpEnabled = not multiJumpEnabled; UI.ShowMessage(multiJumpEnabled and "🟢 Multi Jump activado" or "🔴 Multi Jump desactivado") end)
+
+UI.CreateOption("Speed Boost", function()
+    speedBoostEnabled = not speedBoostEnabled
+    if humanoid then pcall(function() humanoid.WalkSpeed = speedBoostEnabled and 48 or 16 end) end
+    UI.ShowMessage(speedBoostEnabled and "🟢 Speed Boost activado" or "🔴 Speed Boost desactivado")
+end)
+
+UI.CreateOption("Noclip", function()
+    noclipEnabled = not noclipEnabled
+    UI.ShowMessage(noclipEnabled and "🟢 Noclip activado" or "🔴 Noclip desactivado")
+end)
+
+-- Aimbot: REMOVIDO (no se crea botón)
+
+-- ===== Highest Value (cliente, simulado, CORREGIDO y ligero) =====
+-- Búsqueda: prioridad a workspace.DevTestBases; si no existe, busca Part/Model con Name "BaseTest_"
+local HB_NAME = "Emerson_HighestBB_v1_8"
+local currentHighest = nil
+
+local function getRepPart(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst end
+    if inst.PrimaryPart and inst.PrimaryPart:IsA("BasePart") then return inst.PrimaryPart end
+    for _,d in pairs(inst:GetDescendants()) do if d:IsA("BasePart") then return d end end
+    return nil
+end
+
+local function findValueIn(inst)
+    if not inst then return nil end
+    local v = inst:FindFirstChild("ValuePerSecond")
+    if v and (v:IsA("NumberValue") or v:IsA("IntValue")) and type(v.Value) == "number" then return v.Value end
+    local attr = (inst.GetAttribute and inst:GetAttribute("ValuePerSecond"))
+    if type(attr) == "number" then return attr end
+    for _,d in pairs(inst:GetDescendants()) do
+        if (d:IsA("NumberValue") or d:IsA("IntValue")) and d.Name == "ValuePerSecond" and type(d.Value) == "number" then
+            return d.Value
+        end
+    end
+    return nil
+end
+
+local function findOwner(inst)
+    if not inst then return nil end
+    local o = inst:FindFirstChild("OwnerUserId")
+    if o and (o:IsA("NumberValue") or o:IsA("IntValue")) and type(o.Value) == "number" then return o.Value end
+    local attr = (inst.GetAttribute and inst:GetAttribute("OwnerUserId"))
+    if type(attr) == "number" then return attr end
+    for _,d in pairs(inst:GetDescendants()) do
+        if (d:IsA("NumberValue") or d:IsA("IntValue")) and d.Name == "OwnerUserId" and type(d.Value) == "number" then
+            return d.Value
+        end
+    end
+    return nil
+end
+
+local function clearHighest()
+    if currentHighest and currentHighest.Parent then
+        for _,c in pairs(currentHighest:GetDescendants()) do
+            if c:IsA("BillboardGui") and c.Name == HB_NAME then c:Destroy() end
+        end
+    end
+    currentHighest = nil
+end
+
+local function createHighest(inst, text)
+    if not inst or not inst.Parent then return end
+    clearHighest()
+    local part = getRepPart(inst)
+    if not part then return end
+    local bb = Instance.new("BillboardGui", inst)
+    bb.Name = HB_NAME; bb.Size = UDim2.new(0,360,0,100); bb.StudsOffset = Vector3.new(0,5.0,0); bb.AlwaysOnTop = true
+    local lbl = Instance.new("TextLabel", bb)
+    lbl.Size = UDim2.new(1,0,1,0); lbl.BackgroundTransparency = 0.6; lbl.Font = Enum.Font.GothamBlack; lbl.TextScaled = true
+    lbl.TextColor3 = Color3.new(1,1,1); lbl.Text = text or (inst.Name or "Top")
+    local rc = Instance.new("UICorner", lbl); rc.CornerRadius = UDim.new(0,10)
+    currentHighest = inst
+end
+
+local function scanHighestOnce()
+    local list = {}
+    local folder = workspace:FindFirstChild("DevTestBases")
+    if folder and folder.Parent then
+        for _,c in ipairs(folder:GetChildren()) do table.insert(list, c) end
+    else
+        -- fallback: collect top-level named BaseTest_ or models/parts with ValuePerSecond
+        for _,c in ipairs(workspace:GetChildren()) do
+            if c ~= workspace.Terrain and (c:IsA("Model") or c:IsA("BasePart")) then
+                if c:FindFirstChild("ValuePerSecond") then table.insert(list, c) end
+                if tostring(c.Name):match("^BaseTest_") then table.insert(list, c) end
+            end
+        end
+    end
+
+    local best, bestVal = nil, -math.huge
+    for _,inst in ipairs(list) do
+        local val = findValueIn(inst)
+        if type(val) == "number" then
+            local owner = findOwner(inst)
+            if not (owner and owner == player.UserId) then
+                if val > bestVal then bestVal = val; best = inst end
+            end
+        end
+    end
+    return best, bestVal
+end
+
+-- loop ligero: solo se ejecuta si highestEnabled; delay razonable para ejecutores
+task.spawn(function()
+    while true do
+        if highestEnabled then
+            local ok, best, val = pcall(function() return scanHighestOnce() end)
+            if ok and best then
+                if best ~= currentHighest then
+                    local txt = (best.Name or "Top") .. " - " .. tostring(val) .. "/s"
+                    pcall(function() createHighest(best, "🏆 "..txt) end)
+                    UI.ShowMessage("🏆 Highest marcado: "..(best.Name or "Top"))
+                end
+            else
+                clearHighest()
+            end
+        else
+            clearHighest()
+        end
+        task.wait(0.9)
+    end
+end)
+
+UI.CreateOption("Highest Value", function()
+    highestEnabled = not highestEnabled
+    if highestEnabled then UI.ShowMessage("🔎 Highest Value activado") else UI.ShowMessage("⏹️ Highest Value desactivado"); clearHighest() end
+end)
+
+-- === Multi-jump & noclip & respawn safety (ligero) ===
+UIS.JumpRequest:Connect(function()
+    if multiJumpEnabled and humanoid then
+        if humanoid.FloorMaterial == Enum.Material.Air and jumps < maxJumps then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping); jumps = jumps + 1
+        end
+    end
+end)
+RunService.Stepped:Connect(function()
+    if humanoid then if humanoid.FloorMaterial ~= Enum.Material.Air then jumps = 0 end end
+    if noclipEnabled and char then
+        for _,n in ipairs({"HumanoidRootPart","Torso","UpperTorso","LowerTorso","Head"}) do
+            local p = char:FindFirstChild(n); if p and p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end)
+
+-- ensure WalkSpeed clamp
+task.spawn(function()
+    while true do
+        if humanoid then
+            if speedBoostEnabled then if humanoid.WalkSpeed ~= 48 then pcall(function() humanoid.WalkSpeed = 48 end) end
+            else if humanoid.WalkSpeed ~= 16 then pcall(function() humanoid.WalkSpeed = 16 end) end end
+        end
+        task.wait(0.7)
+    end
+end)
+
+-- Inicial
+UI.ShowMessage("✅ Emerson Hub v1.8 cargado (Aimbot removido, Highest corregido).")
